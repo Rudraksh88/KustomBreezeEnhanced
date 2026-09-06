@@ -1455,27 +1455,16 @@ QPair<QRect, Qt::Alignment> Decoration::captionRect() const
                 // Perfect - centered content doesn't overlap either side
                 return qMakePair(fullRect, Qt::AlignCenter);
             } else {
-                // Content would overlap buttons when centered
-                // Align to the opposite side of where the buttons are
-                const bool hasLeftButtons = !m_leftButtons->buttons().isEmpty();
-                const bool hasRightButtons = !m_rightButtons->buttons().isEmpty();
-
-                if (hasRightButtons && !hasLeftButtons) {
-                    // Buttons on right only - align title to left
-                    return qMakePair(maxRect, Qt::AlignVCenter | Qt::AlignLeft);
-                } else if (hasLeftButtons && !hasRightButtons) {
-                    // Buttons on left only - align title to right
-                    return qMakePair(maxRect, Qt::AlignVCenter | Qt::AlignRight);
-                } else {
-                    // Buttons on both sides - align based on which side has more space
-                    if (leftOffset <= rightOffset) {
-                        // More buttons on right, align left
-                        return qMakePair(maxRect, Qt::AlignVCenter | Qt::AlignLeft);
-                    } else {
-                        // More buttons on left, align right
-                        return qMakePair(maxRect, Qt::AlignVCenter | Qt::AlignRight);
-                    }
-                }
+                /* Centred content would overlap a button group, so the caption
+                   is anchored instead. It anchors to the left of maxRect, which
+                   already begins past the left buttons and their margin, rather
+                   than to whichever side has the room: a title long enough to be
+                   elided fills the rect either way, and anchoring it right made
+                   a shrinking window slide its title along under the pointer
+                   while the icon beside it walked away from the buttons it
+                   belongs next to. Reading starts at the left, so that is where
+                   an elided title should start too. */
+                return qMakePair(maxRect, Qt::AlignVCenter | Qt::AlignLeft);
             }
         }
         }
