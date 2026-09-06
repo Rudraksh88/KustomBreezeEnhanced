@@ -302,6 +302,16 @@
          </item>
         </widget>
        </item>
+       <item row="6" column="4" colspan="5">
+        <widget class="QCheckBox" name="hideWindowTitle">
+         <property name="toolTip">
+          <string>Leave only the buttons on the title bar; the title text and icon are not drawn.</string>
+         </property>
+         <property name="text">
+          <string>Hide window title</string>
+         </property>
+        </widget>
+       </item>
        <item row="2" column="2">
         <widget class="QComboBox" name="buttonStyle">
          <item>
@@ -1028,6 +1038,7 @@
   <tabstop>buttonPadding</tabstop>
   <tabstop>hOffset</tabstop>
   <tabstop>hideTitleBar</tabstop>
+  <tabstop>hideWindowTitle</tabstop>
   <tabstop>matchColorForTitleBar</tabstop>
   <tabstop>titleBarCustomColor</tabstop>
    <tabstop>systemForegroundColor</tabstop>

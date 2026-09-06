@@ -83,6 +83,7 @@ ConfigWidget::ConfigWidget(QObject *parent, const KPluginMetaData &data, const Q
     });
     connect(m_ui.drawTitleBarSeparator, &QAbstractButton::clicked, this, &ConfigWidget::updateChanged);
     connect(m_ui.hideTitleBar, SIGNAL(currentIndexChanged(int)), SLOT(updateChanged()));
+    connect(m_ui.hideWindowTitle, &QAbstractButton::clicked, this, &ConfigWidget::updateChanged);
     connect(m_ui.matchColorForTitleBar, &QAbstractButton::clicked, this, &ConfigWidget::updateChanged);
     connect(m_ui.titleBarCustomColor, &KColorButton::changed, this, &ConfigWidget::updateChanged);
     connect(m_ui.systemForegroundColor, &QAbstractButton::clicked, this, &ConfigWidget::updateChanged);
@@ -142,6 +143,7 @@ void ConfigWidget::load()
     m_ui.gradientSpinBox->setValue(m_internalSettings->backgroundGradientIntensity());
     m_ui.drawTitleBarSeparator->setChecked(m_internalSettings->drawTitleBarSeparator());
     m_ui.hideTitleBar->setCurrentIndex(m_internalSettings->hideTitleBar());
+    m_ui.hideWindowTitle->setChecked(m_internalSettings->hideWindowTitle());
     m_ui.matchColorForTitleBar->setChecked(m_internalSettings->matchColorForTitleBar());
     m_ui.titleBarCustomColor->setColor(m_internalSettings->titleBarCustomColor());
     m_ui.systemForegroundColor->setChecked(m_internalSettings->systemForegroundColor());
@@ -204,6 +206,7 @@ void ConfigWidget::save()
     m_internalSettings->setBackgroundGradientIntensity(m_ui.gradientSpinBox->value());
     m_internalSettings->setDrawTitleBarSeparator(m_ui.drawTitleBarSeparator->isChecked());
     m_internalSettings->setHideTitleBar(m_ui.hideTitleBar->currentIndex());
+    m_internalSettings->setHideWindowTitle(m_ui.hideWindowTitle->isChecked());
     m_internalSettings->setMatchColorForTitleBar(m_ui.matchColorForTitleBar->isChecked());
     m_internalSettings->setTitleBarCustomColor(m_ui.titleBarCustomColor->color());
     m_internalSettings->setSystemForegroundColor(m_ui.systemForegroundColor->isChecked());
@@ -270,6 +273,7 @@ void ConfigWidget::defaults()
     m_ui.drawBackgroundGradient->setChecked(m_internalSettings->drawBackgroundGradient());
     m_ui.drawTitleBarSeparator->setChecked(m_internalSettings->drawTitleBarSeparator());
     m_ui.hideTitleBar->setCurrentIndex(m_internalSettings->hideTitleBar());
+    m_ui.hideWindowTitle->setChecked(m_internalSettings->hideWindowTitle());
     m_ui.matchColorForTitleBar->setChecked(m_internalSettings->matchColorForTitleBar());
     m_ui.titleBarCustomColor->setColor(m_internalSettings->titleBarCustomColor());
     m_ui.systemForegroundColor->setChecked(m_internalSettings->systemForegroundColor());
@@ -350,6 +354,8 @@ void ConfigWidget::updateChanged()
     else if (m_ui.drawTitleBarSeparator->isChecked() != m_internalSettings->drawTitleBarSeparator())
         modified = true;
     else if (m_ui.hideTitleBar->currentIndex() != m_internalSettings->hideTitleBar())
+        modified = true;
+    else if (m_ui.hideWindowTitle->isChecked() != m_internalSettings->hideWindowTitle())
         modified = true;
     else if (m_ui.matchColorForTitleBar->isChecked() != m_internalSettings->matchColorForTitleBar())
         modified = true;

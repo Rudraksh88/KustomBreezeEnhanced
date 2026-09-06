@@ -1233,6 +1233,10 @@ void Decoration::paintTitleBar(QPainter *painter, const QRectF &repaintRegion)
         m_leftButtons->paint(painter, repaintRegion);
         m_rightButtons->paint(painter, repaintRegion);
 
+        // a hidden title leaves only the buttons: neither the icon nor the caption
+        if (m_internalSettings->hideWindowTitle())
+            return;
+
         // draw caption
         painter->setFont(s->font());
         painter->setPen(fontColor());

@@ -32,6 +32,18 @@
 namespace Breeze
 {
 
+    /* A boolean override is one combo box: the global setting, then the two
+       values, with the option on at index 1. The mask bit says whether the
+       exception has a value at all, so an exception saved before the option
+       existed keeps the global one. */
+    namespace
+    {
+        enum OverrideIndex { UseGlobal = 0, OverrideOn = 1, OverrideOff = 2 };
+
+        int overrideIndex( bool masked, bool value )
+        { return masked ? ( value ? OverrideOn : OverrideOff ) : UseGlobal; }
+    }
+
     //___________________________________________
     ExceptionDialog::ExceptionDialog( QWidget* parent ):
         QDialog( parent )
@@ -71,6 +83,8 @@ namespace Breeze
         { connect( iter.value(), &QAbstractButton::clicked, this, &ExceptionDialog::updateChanged ); }
 
         connect( m_ui.hideTitleBar, SIGNAL(currentIndexChanged(int)), SLOT(updateChanged()) );
+        connect( m_ui.hideWindowTitle, SIGNAL(currentIndexChanged(int)), SLOT(updateChanged()) );
+        connect( m_ui.glassButtonHighlights, SIGNAL(currentIndexChanged(int)), SLOT(updateChanged()) );
         connect( m_ui.matchColorForTitleBar, &QAbstractButton::clicked, this, &ExceptionDialog::updateChanged );
         connect( m_ui.titleBarCustomColor, &KColorButton::changed, this, &ExceptionDialog::updateChanged );
         connect( m_ui.systemForegroundColor, &QAbstractButton::clicked, this, &ExceptionDialog::updateChanged );
@@ -102,6 +116,8 @@ namespace Breeze
         m_ui.titleBarIconSizeSpinBox->setValue( m_exception->titleBarIconSize() );
         m_ui.titleBarIconSpacingSpinBox->setValue( m_exception->titleBarIconSpacing() );
         m_ui.hideTitleBar->setCurrentIndex( m_exception->hideTitleBar() );
+        m_ui.hideWindowTitle->setCurrentIndex( overrideIndex( m_exception->mask() & HideWindowTitle, m_exception->hideWindowTitle() ) );
+        m_ui.glassButtonHighlights->setCurrentIndex( overrideIndex( m_exception->mask() & GlassButtonHighlights, m_exception->glassButtonHighlights() ) );
         m_ui.matchColorForTitleBar->setChecked( m_exception->matchColorForTitleBar() );
         m_ui.titleBarCustomColor->setColor( m_exception->titleBarCustomColor() );
         m_ui.systemForegroundColor->setChecked( m_exception->systemForegroundColor() );
@@ -148,6 +164,11 @@ namespace Breeze
         for( CheckBoxMap::iterator iter = m_checkboxes.begin(); iter != m_checkboxes.end(); ++iter )
         { if( iter.value()->isChecked() ) mask |= iter.key(); }
 
+        if( m_ui.hideWindowTitle->currentIndex() != UseGlobal ) mask |= HideWindowTitle;
+        m_exception->setHideWindowTitle( m_ui.hideWindowTitle->currentIndex() == OverrideOn );
+        if( m_ui.glassButtonHighlights->currentIndex() != UseGlobal ) mask |= GlassButtonHighlights;
+        m_exception->setGlassButtonHighlights( m_ui.glassButtonHighlights->currentIndex() == OverrideOn );
+
         m_exception->setMask( mask );
 
         setChanged( false );
@@ -168,6 +189,8 @@ namespace Breeze
         else if( m_exception->titleBarIconSize() != m_ui.titleBarIconSizeSpinBox->value() ) modified = true;
         else if( m_exception->titleBarIconSpacing() != m_ui.titleBarIconSpacingSpinBox->value() ) modified = true;
         else if( m_exception->hideTitleBar() != m_ui.hideTitleBar->currentIndex() ) modified = true;
+        else if( overrideIndex( m_exception->mask() & HideWindowTitle, m_exception->hideWindowTitle() ) != m_ui.hideWindowTitle->currentIndex() ) modified = true;
+        else if( overrideIndex( m_exception->mask() & GlassButtonHighlights, m_exception->glassButtonHighlights() ) != m_ui.glassButtonHighlights->currentIndex() ) modified = true;
         else if( m_exception->matchColorForTitleBar() != m_ui.matchColorForTitleBar->isChecked() ) modified = true;
         else if( m_exception->titleBarCustomColor() != m_ui.titleBarCustomColor->color() ) modified = true;
         else if( m_exception->systemForegroundColor() != m_ui.systemForegroundColor->isChecked() ) modified = true;

@@ -124,7 +124,9 @@ namespace Breeze
         HOffset = 1<<8,
         TitleBarIconSize = 1<<9,
         TitleBarIconSpacing = 1<<10,
-        TitleBarColor = 1<<11
+        TitleBarColor = 1<<11,
+        GlassButtonHighlights = 1<<12,
+        HideWindowTitle = 1<<13
     };
 }
 

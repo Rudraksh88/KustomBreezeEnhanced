@@ -174,13 +174,71 @@
        </widget>
       </item>
       <item row="2" column="0">
+       <widget class="QLabel" name="hideWindowTitleLabel">
+        <property name="text">
+         <string>Hide window title:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1" colspan="2">
+       <widget class="QComboBox" name="hideWindowTitle">
+        <property name="toolTip">
+         <string>Leave only the buttons on the title bar; the title text and icon are not drawn.</string>
+        </property>
+        <item>
+         <property name="text">
+          <string>Use global setting</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Yes</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>No</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="glassButtonHighlightsLabel">
+        <property name="text">
+         <string>Glass button highlights:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="1" colspan="2">
+       <widget class="QComboBox" name="glassButtonHighlights">
+        <property name="toolTip">
+         <string>The glass treatment of the macOS Sierra buttons, for this window only. It has no effect on other button styles.</string>
+        </property>
+        <item>
+         <property name="text">
+          <string>Use global setting</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Enabled</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Disabled</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="4" column="0">
        <widget class="QCheckBox" name="matchColorForTitleBar">
         <property name="text">
          <string>Match Title Bar's and Window's color</string>
         </property>
        </widget>
       </item>
-      <item row="3" column="0" colspan="2">
+      <item row="5" column="0" colspan="2">
        <layout class="QHBoxLayout" name="horizontalLayout_5">
         <item>
          <widget class="QCheckBox" name="titleBarColorCheckBox">
@@ -217,21 +275,21 @@
         </item>
        </layout>
       </item>
-      <item row="4" column="0">
+      <item row="6" column="0">
         <widget class="QCheckBox" name="systemForegroundColor">
           <property name="text">
             <string>Use System Foreground Colors</string>
           </property>
         </widget>
       </item>
-      <item row="5" column="0">
+      <item row="7" column="0">
        <widget class="QCheckBox" name="drawBackgroundGradient">
         <property name="text">
          <string>Draw window background gradient</string>
         </property>
        </widget>
       </item>
-      <item row="6" column="0" colspan="2">
+      <item row="8" column="0" colspan="2">
        <layout class="QHBoxLayout" name="horizontalLayout">
         <item>
          <spacer name="horizontalSpacer">
@@ -293,21 +351,21 @@
         </item>
        </layout>
       </item>
-      <item row="7" column="0">
+      <item row="9" column="0">
        <widget class="QCheckBox" name="drawTitleBarSeparator">
         <property name="text">
          <string>Draw separator between Title Bar and Window</string>
         </property>
        </widget>
       </item>
-      <item row="8" column="0">
+      <item row="10" column="0">
        <widget class="QCheckBox" name="opaqueTitleBar">
         <property name="text">
          <string>Opaque title bar</string>
         </property>
        </widget>
       </item>
-      <item row="9" column="0" colspan="2">
+      <item row="11" column="0" colspan="2">
        <layout class="QHBoxLayout" name="horizontalLayout_2">
         <item>
          <spacer name="horizontalSpacer_3">
@@ -363,7 +421,7 @@
         </item>
        </layout>
       </item>
-      <item row="10" column="0">
+      <item row="12" column="0">
        <widget class="QCheckBox" name="isDialog">
         <property name="text">
          <string>Only for dialogs</string>

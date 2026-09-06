@@ -87,6 +87,9 @@ namespace Breeze
                 configuration->setMatchColorForTitleBar( true );
             }
 
+            if( exception.mask() & GlassButtonHighlights ) configuration->setGlassButtonHighlights( exception.glassButtonHighlights() );
+            if( exception.mask() & HideWindowTitle ) configuration->setHideWindowTitle( exception.hideWindowTitle() );
+
             configuration->setIsDialog( exception.isDialog() );
 
             // append to exceptions
@@ -126,7 +129,7 @@ namespace Breeze
     {
 
         // list of items to be written
-        QStringList keys = { "Enabled", "ExceptionPattern", "ExceptionType", "HideTitleBar", "DrawTitleBarSeparator", "IsDialog", "OpaqueTitleBar", "OpacityOverride", "Mask", "BorderSize", "MatchColorForTitleBar", "DrawBackgroundGradient", "GradientOverride", "ButtonSize", "ButtonSpacing", "ButtonPadding", "hOffset", "TitleBarIconSize", "TitleBarIconSpacing", "TitleBarCustomColor"};
+        QStringList keys = { "Enabled", "ExceptionPattern", "ExceptionType", "HideTitleBar", "DrawTitleBarSeparator", "IsDialog", "OpaqueTitleBar", "OpacityOverride", "Mask", "BorderSize", "MatchColorForTitleBar", "DrawBackgroundGradient", "GradientOverride", "ButtonSize", "ButtonSpacing", "ButtonPadding", "hOffset", "TitleBarIconSize", "TitleBarIconSpacing", "TitleBarCustomColor", "GlassButtonHighlights", "HideWindowTitle"};
 
         // write all items
         foreach( auto key, keys )
