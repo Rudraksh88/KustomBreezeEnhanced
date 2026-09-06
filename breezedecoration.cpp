@@ -65,6 +65,11 @@ namespace
 {
 constexpr int s_shadowAnimationFrameCount = 12;
 
+// the light text over a dark titlebar (see Decoration::fontColor): white,
+// with an alpha that carries the dimming of an inactive window
+constexpr int s_lightTextAlphaActive = 255;
+constexpr int s_lightTextAlphaInactive = 128;
+
 struct ShadowParams {
     ShadowParams()
         : offset(QPoint(0, 0))
@@ -409,8 +414,7 @@ QColor Decoration::fontColor() const
         // QColor lightTextColor(!c->isActive() && matchColorForTitleBar() ? QColor(192, 193, 194) : QColor(250, 251, 252));
 
         // Alpha based color
-        QColor lightTextColor(!c->isActive() && matchColorForTitleBar() ? QColor(255, 255, 255, 128) : // 50% opacity white for inactive
-                                  QColor(255, 255, 255, 191)); // 75% opacity white for active
+        QColor lightTextColor(255, 255, 255, !c->isActive() && matchColorForTitleBar() ? s_lightTextAlphaInactive : s_lightTextAlphaActive);
 
         QColor titleBarColor = this->titleBarColor();
 
@@ -1033,33 +1037,52 @@ void Decoration::paint(QPainter *painter, const QRectF &repaintRegion)
 }
 
 //________________________________________________________________
-/* The muted half of a title is drawn the way macOS draws a label over a frosted
-   surface, instead of by simply making it transparent. Transparency drains the
-   color out of a text and leaves it grey; this adds light to the titlebar
-   instead.
+/* "Mac white": the title is drawn the way macOS draws a label over a frosted
+   surface, instead of by making it transparent. Transparency drains the color
+   out of a text and leaves it grey; this adds light to the titlebar instead,
+   so the tint of the surface and the blur behind it show through the
+   letterforms. The recipe is MacWhiteLabel.qml's: white glyphs at some
+   opacity, put through QtQuick MultiEffect's brightness/contrast stage. The
+   app name runs its subdued variant as it is there; the title its prominent
+   one, retuned by eye.
 
-   The glyphs go into a premultiplied layer whose color channels are then pushed
-   *past* their own alpha. Such a pixel -- channels above the alpha beside them
-   -- isn't a legal color, but it is a legal premultiplied value, and an
-   ordinary source-over of it adds its light while hiding almost nothing of what
-   is behind, so a blurred titlebar shows through the letterforms and the text
-   keeps its hue. Nothing underneath has to be read for that, which matters
-   because the blur belongs to the compositor.
+   That stage, per channel of a premultiplied glyph pixel with alpha a, is
+   rgb = (rgb - 0.5a)(1 + contrast) + 0.5a + brightness*a. For a white glyph
+   rgb == a, so it collapses to rgb = gain*a with gain = 0.5*contrast + 1 +
+   brightness, and the color channels end up past the alpha beside them. Such
+   a pixel isn't a legal color, but it is a legal premultiplied value, and an
+   ordinary source-over of it adds its light while hiding only what its alpha
+   says: the app name adds some forty percent of white and hides three
+   percent, the title adds 81 percent and hides 20. Nothing underneath
+   has to be read for that, which matters because the blur belongs to the
+   compositor.
 
-   The numbers are the brightness and contrast of QtQuick's MultiEffect, the
-   recipe this look comes from; the app-name opacity from the settings scales
-   what the layer is finally worth. */
-static void drawVibrantText(QPainter *painter, int x, int baseline,
-                            const QString &text, const QColor &color, qreal opacity)
+   `strength` is what the layer is finally worth beyond its variant: the
+   AppNameOpacity setting, and the dimming of an inactive window. The gain is
+   applied to the layer as a whole rather than to each pixel, and capped at
+   white there. Neither variant reaches the cap, but a per-pixel cap would
+   push the antialiasing of one that did to solid and bloom its edges. */
+struct MacWhiteStyle {
+    qreal alpha; // what a fully covered glyph hides: the QML's color alpha times its opacity
+    qreal brightness;
+    qreal contrast;
+};
+constexpr MacWhiteStyle s_macWhiteSubdued{8.0 / 255.0, 8.8, 6.6}; // "sub": #08FFFFFF at opacity 1
+/* "main" is white at opacity 0.44 with brightness 0.88 and contrast 0.1: a gain
+   of 1.93, adding 85% of white and hiding 44%. Tuned by eye from there, the
+   light held near that while the alpha came down so that more of the surface
+   shows through the letters: brightness = light / alpha - 0.5 * contrast - 1 */
+constexpr MacWhiteStyle s_macWhiteTitle{0.2, 3.0, 0.1}; // adds 81% of white, hides 20%
+
+static void drawVibrantText(QPainter *painter, int x, int baseline, const QString &text,
+                            const QColor &color, const MacWhiteStyle &style, qreal strength)
 {
-    if (text.isEmpty() || !color.isValid() || opacity <= 0.0 || color.alphaF() <= 0.0)
+    if (text.isEmpty() || !color.isValid())
         return;
-
-    /* the brightness of the recipe, raised so that the text carries about a
-       tenth more light than the dock's 8.8 gives it */
-    constexpr qreal brightness = 10.13;
-    constexpr qreal contrast = 7.0;
-    constexpr int layerAlpha = 8; // of 255, what an opaque glyph ends up at
+    const qreal alpha = qBound(0.0, style.alpha, 1.0);
+    strength = qBound(0.0, strength, 1.0);
+    if (alpha <= 0.0 || strength <= 0.0)
+        return;
 
     const QFontMetrics fm(painter->font());
     constexpr qreal pad = 2.0; // room for whatever antialiasing hangs over the box
@@ -1093,25 +1116,28 @@ static void drawVibrantText(QPainter *painter, int x, int baseline,
         p.setRenderHint(QPainter::TextAntialiasing,
                         painter->testRenderHint(QPainter::TextAntialiasing));
         /* laid down opaque, so that the layer holds the coverage of the
-           antialiasing at its full precision -- drawing at the small alpha
-           above would quantize that coverage into as many steps as it has
-           units, and the push below would then magnify each of them */
+           antialiasing at its full precision. The alpha is applied below,
+           unrounded: for the app name it is a handful of units that the gain
+           then multiplies by more than ten, so drawing at it would quantize
+           the coverage into as many steps as it has units, and the setting
+           would move in jumps */
         QColor pen(color);
         pen.setAlpha(255);
         p.setPen(pen);
         p.drawText(QPointF(x - origin.x(), baseline - origin.y()), text);
     }
 
-    /* the MultiEffect stage, per channel: for a premultiplied value of c*a,
-       rgb = (rgb - 0.5a)(1 + contrast) + 0.5a + brightness*a leaves a factor
-       that depends on the color alone */
-    const auto factor = [](qreal c) {
-        return (c - 0.5) * (1.0 + contrast) + 0.5 + brightness;
+    /* what a fully covered pixel ends at, in units of 255: its alpha, and per
+       channel the light the recipe gives that alpha, capped for the layer as
+       a whole (see above); both scaled by the strength */
+    const qreal layerAlpha = alpha * strength * 255.0;
+    const auto light = [&style, alpha, strength](qreal c) {
+        const qreal pushed = alpha * ((c - 0.5) * (1.0 + style.contrast) + 0.5 + style.brightness);
+        return qMin(1.0, pushed) * strength * 255.0;
     };
-    const qreal fr = factor(color.redF());
-    const qreal fg = factor(color.greenF());
-    const qreal fb = factor(color.blueF());
-    const qreal alphaScale = layerAlpha / 255.0 * color.alphaF() * opacity;
+    const qreal lightR = light(color.redF());
+    const qreal lightG = light(color.greenF());
+    const qreal lightB = light(color.blueF());
 
     for (int y = 0; y < layer.height(); ++y) {
         QRgb *line = reinterpret_cast<QRgb *>(layer.scanLine(y));
@@ -1119,25 +1145,25 @@ static void drawVibrantText(QPainter *painter, int x, int baseline,
             const int coverage = qAlpha(line[i]);
             if (coverage == 0)
                 continue;
-            /* the alpha this pixel ends at, kept unrounded: it is a very small
-               number and the factors multiply it by more than ten, so rounding
-               it first would magnify half a unit of it into fourteen units of
-               brightness and the opacity would move in jumps */
-            const qreal a = coverage * alphaScale;
-            line[i] = qRgba(qBound(0, qRound(a * fr), 255),
-                            qBound(0, qRound(a * fg), 255),
-                            qBound(0, qRound(a * fb), 255),
-                            qBound(0, qRound(a), 255));
+            const qreal c = coverage / 255.0;
+            line[i] = qRgba(qRound(c * lightR), qRound(c * lightG), qRound(c * lightB),
+                            qRound(c * layerAlpha));
         }
     }
 
     painter->save();
-    /* Plus rather than the default: the raster engine adds a premultiplied
-       source to its destination with a packed add, trusting that no channel
-       passes its own alpha -- which is exactly what this layer does on purpose,
-       so a source-over would overflow a channel into the next one over a light
-       titlebar and the text would come out dark. Plus saturates instead, and is
-       the operation that is meant here. */
+    /* An ordinary source-over of the layer, in two passes, because the raster
+       engine adds a premultiplied source to its destination with a packed add
+       that trusts no channel to pass its alpha -- which this layer does on
+       purpose, so over a light titlebar a channel would overflow into the next
+       one and the text would come out dark. DestinationOut first hides what
+       the layer's alpha says it hides, and ignores the layer's color; Plus
+       then adds the layer's light and alpha, saturating rather than
+       overflowing. Together they are exactly src + dst * (1 - src.alpha),
+       which is what lets the title be nearly opaque rather than solid: added
+       alone, its alpha would only pile onto the titlebar's. */
+    painter->setCompositionMode(QPainter::CompositionMode_DestinationOut);
+    painter->drawImage(origin, layer);
     painter->setCompositionMode(QPainter::CompositionMode_Plus);
     painter->drawImage(origin, layer);
     painter->restore();
@@ -1293,14 +1319,11 @@ void Decoration::paintTitleBar(QPainter *painter, const QRectF &repaintRegion)
         }
 
         // draw caption text
-        // When icon is shown, we draw at calculated textX position
-        // Otherwise, use Qt's alignment within the rect
 
-        // Check if we need to dim the app name
-        const bool dimAppName = m_internalSettings->dimAppName();
+        /* "Document - App Name": the app name after the rightmost separator is
+           set apart from the document name */
         int separatorIndex = -1;
-
-        if (dimAppName) {
+        if (m_internalSettings->dimAppName()) {
             // Look for common separators: " - ", " — " (em dash), " – " (en dash), " | ", " : "
             // Find the rightmost separator across all types (app name is typically at the end)
             const QStringList separators = {QStringLiteral(" - "), QStringLiteral(" — "), QStringLiteral(" – "), QStringLiteral(" | "), QStringLiteral(" : ")};
@@ -1311,57 +1334,34 @@ void Decoration::paintTitleBar(QPainter *painter, const QRectF &repaintRegion)
                 }
             }
         }
+        const QString documentPart = separatorIndex != -1 ? caption.left(separatorIndex) : caption;
+        const QString appPart = separatorIndex != -1 ? caption.mid(separatorIndex) : QString();
 
-        if (showIcon) {
-            // Draw text at specific X position, vertically centered
-            const int textY = cR.first.top() + (cR.first.height() + painter->fontMetrics().ascent() - painter->fontMetrics().descent()) / 2;
+        // the baseline that centres the text in the caption rect, and where the app name follows the document name
+        const QFontMetrics fm = painter->fontMetrics();
+        const int textY = cR.first.top() + (cR.first.height() + fm.ascent() - fm.descent()) / 2;
+        const int appX = textX + fm.horizontalAdvance(documentPart);
 
-            if (separatorIndex != -1) {
-                // Split the caption into document name and app name (including separator)
-                const QString documentPart = caption.left(separatorIndex);
-                const QString appPart = caption.mid(separatorIndex);
-
-                // Draw document part with full opacity
-                painter->drawText(textX, textY, documentPart);
-
-                // Calculate position for app part
-                const int documentWidth = painter->fontMetrics().horizontalAdvance(documentPart);
-
-                // Draw app part as a muted, vibrant text (see drawVibrantText)
-                drawVibrantText(painter, textX + documentWidth, textY, appPart,
-                                fontColor(), m_internalSettings->appNameOpacity() / 100.0);
-            } else {
-                painter->drawText(textX, textY, caption);
-            }
+        const QColor textColor = fontColor();
+        const qreal appNameOpacity = m_internalSettings->appNameOpacity() / 100.0;
+        if (qGray(textColor.rgb()) > 128) {
+            /* A light text over a darker titlebar gets the Mac white treatment
+               (see drawVibrantText): the title at the recipe's prominent variant,
+               the app name at its subdued one as the setting scales it. The
+               alpha of the text color carries the dimming of an inactive
+               window, and against the active one's it is the strength of the
+               layer. */
+            const qreal strength = textColor.alphaF() * 255.0 / s_lightTextAlphaActive;
+            drawVibrantText(painter, textX, textY, documentPart, textColor, s_macWhiteTitle, strength);
+            drawVibrantText(painter, appX, textY, appPart, textColor, s_macWhiteSubdued, strength * appNameOpacity);
         } else {
-            if (separatorIndex != -1) {
-                // Split the caption into document name and app name (including separator)
-                const QString documentPart = caption.left(separatorIndex);
-                const QString appPart = caption.mid(separatorIndex);
-
-                // Calculate text position based on alignment
-                const int textY = cR.first.top() + (cR.first.height() + painter->fontMetrics().ascent() - painter->fontMetrics().descent()) / 2;
-                int drawX;
-
-                if (cR.second & Qt::AlignHCenter) {
-                    drawX = cR.first.left() + (cR.first.width() - textWidth) / 2;
-                } else if (cR.second & Qt::AlignRight) {
-                    drawX = cR.first.right() - textWidth;
-                } else {
-                    drawX = cR.first.left();
-                }
-
-                // Draw document part with full opacity
-                painter->drawText(drawX, textY, documentPart);
-
-                // Calculate position for app part
-                const int documentWidth = painter->fontMetrics().horizontalAdvance(documentPart);
-
-                // Draw app part as a muted, vibrant text (see drawVibrantText)
-                drawVibrantText(painter, drawX + documentWidth, textY, appPart,
-                                fontColor(), m_internalSettings->appNameOpacity() / 100.0);
-            } else {
-                painter->drawText(cR.first, cR.second | Qt::TextSingleLine, caption);
+            // a dark text adds no light: drawn plainly, the app name muted by its alpha
+            painter->drawText(textX, textY, documentPart);
+            if (!appPart.isEmpty()) {
+                QColor muted(textColor);
+                muted.setAlphaF(textColor.alphaF() * appNameOpacity);
+                painter->setPen(muted);
+                painter->drawText(appX, textY, appPart);
             }
         }
     }
