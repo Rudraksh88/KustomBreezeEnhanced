@@ -170,6 +170,7 @@ private:
     void updateActiveShadow();
     void updateInactiveShadow();
     void rebuildShadowCache();
+    void buildShadowSet();
     void calculateWindowAndTitleBarShapes(const bool windowShapeOnly = false);
 
     //*@name device pixel grid

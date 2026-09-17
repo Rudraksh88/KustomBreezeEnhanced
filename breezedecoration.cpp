@@ -278,6 +278,43 @@ std::shared_ptr<KDecoration3::DecorationShadow> buildShadow(const std::shared_pt
     shadow->setShadow(shadowTexture);
     return shadow;
 }
+
+/* Every input buildShadow() depends on. Decorations whose keys compare equal
+   produce identical textures, so they can share them. */
+struct ShadowCacheKey {
+    int smallSpacing = 0;
+    int cornerRadius = 0;
+    int sizeEnum = 0;
+    int strength = 0;
+    QRgb color = 0;
+    bool specificInactive = false;
+    int sizeEnumInactive = 0;
+    int strengthInactive = 0;
+    QRgb colorInactive = 0;
+
+    bool operator==(const ShadowCacheKey &) const = default;
+};
+
+struct ShadowCacheEntry {
+    ShadowCacheKey key;
+    std::shared_ptr<KDecoration3::DecorationShadow> active;
+    std::shared_ptr<KDecoration3::DecorationShadow> inactive;
+    QVector<std::shared_ptr<KDecoration3::DecorationShadow>> transition;
+};
+
+/* Rendering the shadow set blurs 13 large images on the CPU. Doing that for
+   every new window stalls the compositor for tens of milliseconds each time a
+   window opens, and keeps a private copy of the textures per window. Share the
+   rendered sets between decorations instead, like Breeze does. A few entries
+   are kept so that window exceptions with their own shadow or corner settings
+   do not evict the common set. */
+constexpr int s_shadowCacheCapacity = 4;
+
+QList<ShadowCacheEntry> &shadowCache()
+{
+    static QList<ShadowCacheEntry> cache;
+    return cache;
+}
 }
 
 namespace Breeze
@@ -617,6 +654,41 @@ void Decoration::updateInactiveShadow()
 
 //________________________________________________________________
 void Decoration::rebuildShadowCache()
+{
+    const ShadowCacheKey key{settings()->smallSpacing(),
+                             m_internalSettings->cornerRadius(),
+                             m_shadowSizeEnum,
+                             m_shadowStrength,
+                             m_shadowColor.rgba(),
+                             m_specificShadowsInactiveWindows,
+                             m_shadowSizeEnumInactiveWindows,
+                             m_shadowStrengthInactiveWindows,
+                             m_shadowColorInactiveWindows.rgba()};
+
+    auto &cache = shadowCache();
+    for (qsizetype i = 0; i < cache.size(); ++i) {
+        if (cache.at(i).key == key) {
+            // keep the most recently used entry at the front
+            cache.move(i, 0);
+            const ShadowCacheEntry &entry = cache.constFirst();
+            m_activeShadow = entry.active;
+            m_inactiveShadow = entry.inactive;
+            m_shadowTransitionCache = entry.transition;
+            m_lastShadowAnimationFrame = -1;
+            m_shadowCacheValid = true;
+            return;
+        }
+    }
+
+    buildShadowSet();
+
+    cache.prepend(ShadowCacheEntry{key, m_activeShadow, m_inactiveShadow, m_shadowTransitionCache});
+    if (cache.size() > s_shadowCacheCapacity)
+        cache.removeLast();
+}
+
+//________________________________________________________________
+void Decoration::buildShadowSet()
 {
     m_activeShadow = buildShadow(settings(),
                                  m_internalSettings,
