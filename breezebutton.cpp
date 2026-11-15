@@ -29,6 +29,7 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRadialGradient>
 #include <QRegularExpression>
 
 namespace Breeze
@@ -90,12 +91,17 @@ namespace Breeze
                             && qAlpha(pixel) >= qRound(255.0 * 0.75));
                     const bool emphasizeDetail = preservedLightDetail
                         || (highlightDetails && animatedDarkDetail);
-                    if (emphasizeDetail) {
+                    if (preservedLightDetail) {
+                        // A glass rim is white laid over the circle, and its
+                        // contrast against the circle is exactly how much white
+                        // that was. Lay the same amount of white over the muted
+                        // circle, so the rim keeps its shape and strength.
+                        pixelOpacity += contrast * (1.0 - opacity);
+                        tint = 255;
+                    } else if (emphasizeDetail) {
                         // Traffic-light glyphs are 60% black, so their normalized
                         // contrast is also about 60%. Map that to a 60%-white
                         // detail while leaving the circle at its base opacity.
-                        // Glass rims are lighter than the circle, so they can be
-                        // preserved independently while dark glyphs still animate.
                         const qreal detailStrength = qMin<qreal>(1.0, contrast / 0.6);
                         pixelOpacity += detailStrength * (MutedHoveredGlyphOpacity - opacity);
                         tint = 255;
@@ -139,83 +145,187 @@ namespace Breeze
             painter->restore();
         }
 
+        /* The macOS glass traffic light, as a stack of layers fitted to a
+           screenshot of the real thing: a fill that shifts hue from top to
+           bottom, a pool of light in the lower half, a soft glow inside the
+           upper edge, and a crisp rim along the top and bottom edges that
+           fades out toward the sides. Distances are fractions of the radius,
+           so the look holds at any button size and scale. */
+
+        /* A band of light that strengthens toward the circle's edge, drawn
+           by fillMacGlassEdgeLight(). It was fitted at a radius of 14 device
+           pixels, the size of the screenshot's buttons. */
+        struct MacGlassEdge
+        {
+            qreal offset;       // centre of the light below the circle's, in radii
+            qreal width;        // depth of the band at the edge, in radii
+            qreal minimumWidth; // and never less deep than this, in device pixels
+            qreal falloff;      // exponent of the ramp from the band's inner end to the edge
+        };
+
+        /* The inactive rim is two bands: a narrow one that peaks at the top
+           (bottom) and a broad, soft one that rides on around the sides to
+           about 70 degrees from it, so the rim is bright in the middle and
+           tapers off gradually toward its ends. It scales with the button and
+           has no minimum depth: held at a few device pixels on a small button
+           it turns into a crisp crescent. */
+        constexpr MacGlassEdge MacGlassGlowEdge{0.486, 0.438, 0.0, 0.518};
+        constexpr MacGlassEdge MacGlassRimEdge{0.568, 0.165, 2.31, 0.73};
+        constexpr MacGlassEdge MacGlassMutedRimEdge{0.343, 0.2915, 0.0, 2.237};
+        constexpr MacGlassEdge MacGlassMutedRimPeakEdge{2.309, 0.1364, 0.0, 0.475};
+        constexpr qreal MacGlassGlowStrength = 0.348;
+        constexpr qreal MacGlassRimLight = 0.339;
+        constexpr qreal MacGlassMutedRimStrength = 0.375;
+        constexpr qreal MacGlassMutedRimPeakStrength = 0.33;
+        constexpr qreal MacGlassBloomOffset = 0.692;
+        constexpr qreal MacGlassBloomRadius = 0.771;
+        constexpr qreal MacGlassBloomCore = 0.452;
+
+        struct MacGlass
+        {
+            QColor top;    // fill at the top edge
+            QColor bottom; // fill at the bottom edge
+            QColor bloom;  // light pooled in the lower half
+            QColor glow;   // soft light inside the upper edge; alpha is its strength
+            QColor rim;    // light on the top and bottom edges; alpha is its strength
+            const MacGlassEdge *rimEdge;
+            // macOS adds the rim's light to the colour beneath it (plus-lighter),
+            // so it brightens every hue alike.
+            QPainter::CompositionMode rimMode;
+            QColor rimPeak = Qt::transparent; // a second rim band, drawn the same way
+            const MacGlassEdge *rimPeakEdge = nullptr;
+        };
+
+        QColor withAlpha(QColor color, qreal alpha)
+        {
+            color.setAlphaF(alpha);
+            return color;
+        }
+
+        // The three colours macOS has, whichever button wears them here.
+        enum class MacGlassHue { Red, Yellow, Green, Other };
+
+        MacGlass macGlass(const QColor &color, MacGlassHue hue, bool muted)
+        {
+            if (muted) {
+                // whiteTint() turns a muted button white at the muted opacity
+                // and a white rim laid over it into that much more white, so
+                // this is a translucent circle that fades toward the bottom,
+                // covered by a white rim. Added light would saturate the
+                // button's alpha there and come out brighter than intended.
+                // It matches an inactive macOS window's buttons.
+                return {withAlpha(color, 0.85), withAlpha(color, 0.575),
+                        Qt::transparent, Qt::transparent,
+                        withAlpha(Qt::white, MacGlassMutedRimStrength),
+                        &MacGlassMutedRimEdge, QPainter::CompositionMode_SourceOver,
+                        withAlpha(Qt::white, MacGlassMutedRimPeakStrength),
+                        &MacGlassMutedRimPeakEdge};
+            }
+
+            const QColor rim = withAlpha(Qt::white, MacGlassRimLight);
+            constexpr auto rimMode = QPainter::CompositionMode_Plus;
+            switch (hue) {
+            case MacGlassHue::Red:
+                return {QColor(253, 68, 56), QColor(233, 80, 72), QColor(231, 94, 87),
+                        withAlpha(QColor(183, 168, 164), MacGlassGlowStrength),
+                        rim, &MacGlassRimEdge, rimMode};
+            case MacGlassHue::Yellow:
+                return {QColor(255, 159, 5), QColor(246, 197, 0), QColor(243, 196, 29),
+                        withAlpha(QColor(162, 198, 26), MacGlassGlowStrength),
+                        rim, &MacGlassRimEdge, rimMode};
+            case MacGlassHue::Green:
+                return {QColor(0, 183, 0), QColor(19, 178, 0), QColor(71, 187, 43),
+                        withAlpha(QColor(255, 206, 127), MacGlassGlowStrength),
+                        rim, &MacGlassRimEdge, rimMode};
+            case MacGlassHue::Other:
+                break;
+            }
+
+            // Buttons macOS does not have get the same layers, lit by
+            // mixing their own colour with white.
+            const QColor white(Qt::white);
+            return {color, color, KColorUtils::mix(color, white, 0.12),
+                    withAlpha(KColorUtils::mix(color, white, 0.5), MacGlassGlowStrength),
+                    rim, &MacGlassRimEdge, rimMode};
+        }
+
+        /* The gradient is centred edge.offset radii below the circle's centre
+           (above it when mirrored) and touches the circle at its top (bottom),
+           so the band is deepest there and thins out toward the sides. A band
+           with a minimum width keeps at least that many device pixels on a
+           small button: scaled down with the radius it would fall within the
+           circle's antialiased outline and all but vanish. */
+        void fillMacGlassEdgeLight(QPainter *painter, const QRectF &circle, const MacGlassEdge &edge,
+                                   bool mirrored, const QColor &color)
+        {
+            if (color.alpha() == 0)
+                return;
+
+            const qreal radius = circle.width() / 2.0;
+            qreal width = edge.width * radius;
+            const qreal devicePixels = std::abs(painter->deviceTransform().m22());
+            if (devicePixels > 0.0)
+                width = qMax(width, edge.minimumWidth / devicePixels);
+            const qreal lightRadius = radius * (1.0 + edge.offset);
+            const qreal start = qMax<qreal>(0.0, 1.0 - width / lightRadius);
+
+            const qreal offset = (mirrored ? -edge.offset : edge.offset) * radius;
+            QRadialGradient light(circle.center() + QPointF(0.0, offset), lightRadius);
+            constexpr int Stops = 8;
+            for (int i = 0; i <= Stops; ++i) {
+                const qreal progress = static_cast<qreal>(i) / Stops;
+                light.setColorAt(start + (1.0 - start) * progress,
+                                 withAlpha(color, color.alphaF() * std::pow(progress, edge.falloff)));
+            }
+            painter->setBrush(light);
+            painter->drawEllipse(circle);
+        }
+
         void drawMacSierraButtonFace(QPainter *painter,
                                      const QPointF &center,
                                      qreal radius,
                                      const QColor &color,
-                                     bool glassHighlights,
-                                     qreal bottomOpacity,
-                                     qreal softGlowLight)
+                                     const MacGlass *glass)
         {
+            if (color.alpha() == 0)
+                return;
+
             painter->save();
             painter->setPen(Qt::NoPen);
 
-            if (!glassHighlights || color.alpha() == 0) {
+            const QRectF circle(center.x() - radius, center.y() - radius,
+                                radius * 2.0, radius * 2.0);
+            if (!glass) {
                 painter->setBrush(color);
-                painter->drawEllipse(center, radius, radius);
+                painter->drawEllipse(circle);
                 painter->restore();
                 return;
             }
 
-            const QRectF circle(center.x() - radius, center.y() - radius,
-                                radius * 2.0, radius * 2.0);
-            QColor bottomColor(color);
-            bottomColor.setAlphaF(color.alphaF() * bottomOpacity);
-
-            QLinearGradient fill(center.x(), circle.top(), center.x(), circle.bottom());
-            fill.setColorAt(0.0, color);
-            fill.setColorAt(1.0, bottomColor);
+            QLinearGradient fill(circle.topLeft(), circle.bottomLeft());
+            fill.setColorAt(0.0, glass->top);
+            fill.setColorAt(1.0, glass->bottom);
             painter->setBrush(fill);
             painter->drawEllipse(circle);
 
-            QPainterPath clip;
-            clip.addEllipse(circle);
-            painter->save();
-            painter->setClipPath(clip, Qt::IntersectClip);
-            painter->setBrush(Qt::NoBrush);
-            painter->setCompositionMode(QPainter::CompositionMode_Plus);
+            if (glass->bloom.alpha() > 0) {
+                QRadialGradient bloom(center + QPointF(0.0, MacGlassBloomOffset * radius),
+                                      MacGlassBloomRadius * radius);
+                bloom.setColorAt(0.0, glass->bloom);
+                bloom.setColorAt(MacGlassBloomCore, glass->bloom);
+                bloom.setColorAt(1.0, withAlpha(glass->bloom, 0.0));
+                painter->setBrush(bloom);
+                painter->drawEllipse(circle);
+            }
 
-            // Match Surfboard's two opposing inset-light pairs: a broad,
-            // low-energy bloom beneath a compact bright rim. Restricting each
-            // stroke with a vertical alpha ramp keeps the circle's sides clean.
-            const auto drawInsetLight = [painter, &circle](qreal depth, qreal edgeLight) {
-                if (depth <= 0.0 || edgeLight <= 0.0)
-                    return;
-
-                constexpr qreal targetStep = 0.5;
-                constexpr qreal innerEdge = 0.65;
-                const int steps = qMax(1, static_cast<int>(std::ceil(depth / targetStep)));
-                const qreal step = depth / steps;
-
-                for (int i = 0; i < steps; ++i) {
-                    const qreal progress = static_cast<qreal>(i) / steps;
-                    const qreal alpha = edgeLight * (1.0 - progress);
-                    QLinearGradient light(circle.center().x(), circle.top(),
-                                          circle.center().x(), circle.bottom());
-                    const QColor edgeColor(255, 255, 255, qRound(255.0 * alpha));
-                    const QColor clearColor(255, 255, 255, 0);
-                    light.setColorAt(0.0, edgeColor);
-                    light.setColorAt(0.24, clearColor);
-                    light.setColorAt(0.76, clearColor);
-                    light.setColorAt(1.0, edgeColor);
-
-                    QPen pen(QBrush(light), step + 0.35);
-                    pen.setCapStyle(Qt::RoundCap);
-                    painter->setPen(pen);
-                    const qreal inset = innerEdge + i * step;
-                    painter->drawEllipse(circle.adjusted(inset, inset, -inset, -inset));
-                }
-            };
-
-            drawInsetLight(2.6, softGlowLight);
-            drawInsetLight(0.8, 0.34);
-            painter->restore();
-
-            // A subdued outer boundary keeps the translucent lower fill crisp
-            // without obscuring the bright rim immediately inside it.
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(QColor(0, 0, 0, 64), 0.65));
-            painter->drawEllipse(circle.adjusted(0.325, 0.325, -0.325, -0.325));
+            fillMacGlassEdgeLight(painter, circle, MacGlassGlowEdge, false, glass->glow);
+            painter->setCompositionMode(glass->rimMode);
+            fillMacGlassEdgeLight(painter, circle, *glass->rimEdge, false, glass->rim);
+            fillMacGlassEdgeLight(painter, circle, *glass->rimEdge, true, glass->rim);
+            if (glass->rimPeakEdge) {
+                fillMacGlassEdgeLight(painter, circle, *glass->rimPeakEdge, false, glass->rimPeak);
+                fillMacGlassEdgeLight(painter, circle, *glass->rimPeakEdge, true, glass->rimPeak);
+            }
             painter->restore();
         }
     }
@@ -354,7 +464,7 @@ namespace Breeze
             && isChecked();
         const bool highlightMutedGlyph = inactiveWindow && isEnabled()
             && (this->hovered() || fadingHoverGlyph || persistentCheckedGlyph);
-        const bool preserveGlassHighlights = inactiveWindow && d
+        const bool preserveGlassHighlights = muted && d
             && d->internalSettings()->buttonStyle() == InternalSettings::macSierra
             && d->internalSettings()->glassButtonHighlights();
 
@@ -980,8 +1090,18 @@ namespace Breeze
         // Circles stay in the native coordinate system. Glyphs use the same
         // compact transform in every state and animate only as a composited layer.
         const qreal outerCircleRadius = 7.0;
-        const qreal glassBottomOpacity = inactiveWindow ? 0.65 : 0.60;
-        const qreal glassSoftGlowLight = inactiveWindow ? 0.045 : 0.0;
+        // A muted button goes through whiteTint(), so it gets the translucent
+        // glass that survives being turned white.
+        const bool mutedGlass = inactiveWindow || !isEnabled();
+        const auto drawFace = [painter, glassHighlights, mutedGlass](const QPointF &center, qreal radius,
+                                                                    const QColor &color, MacGlassHue hue) {
+            if (!glassHighlights) {
+                drawMacSierraButtonFace(painter, center, radius, color, nullptr);
+                return;
+            }
+            const MacGlass glass = macGlass(color, hue, mutedGlass);
+            drawMacSierraButtonFace(painter, center, radius, color, &glass);
+        };
 
         switch( type() )
         {
@@ -999,8 +1119,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Red);
                 painter->setBrush( Qt::NoBrush );
                 if (shouldShowCloseConfirmationDot())
                 {
@@ -1031,8 +1150,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Yellow);
                 painter->setBrush( Qt::NoBrush );
                 if ( showHoverGlyph )
                 {
@@ -1082,8 +1200,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Green);
                 painter->setBrush( Qt::NoBrush );
                 if ( showHoverGlyph )
                 {
@@ -1106,8 +1223,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Other);
                 painter->setBrush( Qt::NoBrush );
 
                 if ( showHoverGlyph || isChecked() )
@@ -1132,8 +1248,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Other);
                 painter->setBrush( Qt::NoBrush );
 
                 if ( isChecked() )
@@ -1177,8 +1292,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Other);
                 painter->setBrush( Qt::NoBrush );
 
                 if ( showHoverGlyph || isChecked() )
@@ -1223,8 +1337,7 @@ namespace Breeze
                 //   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Other);
                 painter->setBrush( Qt::NoBrush );
 
                 if ( showHoverGlyph || isChecked() )
@@ -1288,8 +1401,7 @@ namespace Breeze
                   button_color = QColor(200, 200, 200);
                 const qreal r = outerCircleRadius;
                 QPointF c(static_cast<qreal>(9), static_cast<qreal>(9));
-                drawMacSierraButtonFace(painter, c, r, button_color, glassHighlights,
-                                        glassBottomOpacity, glassSoftGlowLight);
+                drawFace(c, r, button_color, MacGlassHue::Other);
                 painter->setBrush( Qt::NoBrush );
 
                 if ( showHoverGlyph || isChecked() )
