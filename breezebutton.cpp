@@ -177,6 +177,14 @@ namespace Breeze
         constexpr qreal MacGlassRimLight = 0.339;
         constexpr qreal MacGlassMutedRimStrength = 0.375;
         constexpr qreal MacGlassMutedRimPeakStrength = 0.33;
+        // A hovered button lights up a little, as on macOS, and a pressed one
+        // dims a little: an active one by this much white added over it, or
+        // black laid over it, a muted one by raising or lowering the opacity
+        // whiteTint() gives it by this fraction.
+        constexpr qreal MacGlassHoverLight = 0.16;
+        constexpr qreal MacGlassPressShade = 0.08;
+        constexpr qreal MacGlassMutedHoverLight = 0.47;
+        constexpr qreal MacGlassMutedPressShade = 0.25;
         constexpr qreal MacGlassBloomOffset = 0.692;
         constexpr qreal MacGlassBloomRadius = 0.771;
         constexpr qreal MacGlassBloomCore = 0.452;
@@ -194,6 +202,7 @@ namespace Breeze
             QPainter::CompositionMode rimMode;
             QColor rimPeak = Qt::transparent; // a second rim band, drawn the same way
             const MacGlassEdge *rimPeakEdge = nullptr;
+            qreal light = 0.0; // 1 lights the whole button up, -1 dims it
         };
 
         QColor withAlpha(QColor color, qreal alpha)
@@ -319,6 +328,15 @@ namespace Breeze
             }
 
             fillMacGlassEdgeLight(painter, circle, MacGlassGlowEdge, false, glass->glow);
+            if (glass->light != 0.0) {
+                const bool lit = glass->light > 0.0;
+                painter->setCompositionMode(lit ? QPainter::CompositionMode_Plus
+                                                : QPainter::CompositionMode_SourceOver);
+                painter->setBrush(withAlpha(lit ? Qt::white : Qt::black,
+                                            (lit ? MacGlassHoverLight : MacGlassPressShade)
+                                                * std::abs(glass->light)));
+                painter->drawEllipse(circle);
+            }
             painter->setCompositionMode(glass->rimMode);
             fillMacGlassEdgeLight(painter, circle, *glass->rimEdge, false, glass->rim);
             fillMacGlassEdgeLight(painter, circle, *glass->rimEdge, true, glass->rim);
@@ -335,6 +353,8 @@ namespace Breeze
     Button::Button(DecorationButtonType type, Decoration* decoration, QObject* parent)
         : DecorationButton(type, decoration, parent)
         , m_animation( new QVariantAnimation( this ) )
+        , m_lightAnimation( new QVariantAnimation( this ) )
+        , m_pressAnimation( new QVariantAnimation( this ) )
     {
 
         // setup animation
@@ -346,6 +366,14 @@ namespace Breeze
         connect(m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
             setOpacity(value.toReal());
         });
+        for (QVariantAnimation *animation : {m_lightAnimation, m_pressAnimation}) {
+            animation->setStartValue( 0.0 );
+            animation->setEndValue( 1.0 );
+            animation->setEasingCurve( QEasingCurve::Linear );
+            connect(animation, &QVariantAnimation::valueChanged, this, [decoration]() {
+                decoration->update(decoration->titleBarStrip());
+            });
+        }
 
         // setup default geometry
         const int height = decoration->buttonHeight();
@@ -361,6 +389,8 @@ namespace Breeze
         }
         connect(decoration->settings().get(), &KDecoration3::DecorationSettings::reconfigured, this, &Button::reconfigure);
         connect( this, &KDecoration3::DecorationButton::hoveredChanged, this, &Button::updateAnimationState );
+        connect( this, &KDecoration3::DecorationButton::hoveredChanged, this, &Button::setLightHovered );
+        connect( this, &KDecoration3::DecorationButton::pressedChanged, this, &Button::setLightPressed );
         const auto updateTitleBar = [decoration]() {
             decoration->update(decoration->titleBarStrip());
         };
@@ -471,9 +501,17 @@ namespace Breeze
         if (!muted) {
             paintButton(painter);
         } else {
-            const qreal opacity = inactiveWindow && !isEnabled()
+            qreal opacity = inactiveWindow && !isEnabled()
                 ? MutedDisabledInactiveButtonOpacity
                 : MutedButtonOpacity;
+            // whiteTint() measures every shade against the button's own, so
+            // light added over a muted glass button would cancel out. It
+            // lights up, or dims while pressed, by turning more or less of
+            // it white instead.
+            if (preserveGlassHighlights && isEnabled()) {
+                const qreal light = glassLight();
+                opacity *= 1.0 + light * (light < 0.0 ? MacGlassMutedPressShade : MacGlassMutedHoverLight);
+            }
             const QRectF buttonRect = geometry();
             const qreal devicePixelRatio = qMax<qreal>(1.0, painter->device()->devicePixelRatioF());
             const QSize imageSize(qMax(1, qCeil(buttonRect.width() * devicePixelRatio)),
@@ -1093,13 +1131,19 @@ namespace Breeze
         // A muted button goes through whiteTint(), so it gets the translucent
         // glass that survives being turned white.
         const bool mutedGlass = inactiveWindow || !isEnabled();
-        const auto drawFace = [painter, glassHighlights, mutedGlass](const QPointF &center, qreal radius,
-                                                                    const QColor &color, MacGlassHue hue) {
+        // The light follows this button's own hover even when unison
+        // hovering brings every glyph up together.
+        const qreal light = glassLight();
+        const auto drawFace = [painter, glassHighlights, mutedGlass, light](const QPointF &center, qreal radius,
+                                                                           const QColor &color, MacGlassHue hue) {
             if (!glassHighlights) {
                 drawMacSierraButtonFace(painter, center, radius, color, nullptr);
                 return;
             }
-            const MacGlass glass = macGlass(color, hue, mutedGlass);
+            MacGlass glass = macGlass(color, hue, mutedGlass);
+            // Button::paint() lights a muted button up through whiteTint().
+            if (!mutedGlass)
+                glass.light = light;
             drawMacSierraButtonFace(painter, center, radius, color, &glass);
         };
 
@@ -4962,7 +5006,11 @@ namespace Breeze
 
         // animation
         auto d = qobject_cast<Decoration*>(decoration());
-        if( d )  m_animation->setDuration( d->internalSettings()->animationsDuration() );
+        if( d ) {
+            m_animation->setDuration( d->internalSettings()->animationsDuration() );
+            m_lightAnimation->setDuration( d->internalSettings()->animationsDuration() );
+            m_pressAnimation->setDuration( d->internalSettings()->animationsDuration() );
+        }
 
     }
 
@@ -4990,6 +5038,48 @@ namespace Breeze
             m_animation->stop();
         m_animation->setDirection( dir );
         if( m_animation->state() != QAbstractAnimation::Running ) m_animation->start();
+
+    }
+
+    //__________________________________________________________________
+    void Button::setLightHovered(bool hovered)
+    { runLightAnimation(m_lightAnimation, hovered); }
+
+    //__________________________________________________________________
+    void Button::setLightPressed(bool pressed)
+    { runLightAnimation(m_pressAnimation, pressed); }
+
+    //__________________________________________________________________
+    void Button::runLightAnimation(QVariantAnimation *animation, bool forward)
+    {
+
+        // Only glass buttons light up, so nothing else needs the frames.
+        auto d = qobject_cast<Decoration*>(decoration());
+        if( !d || !d->internalSettings()->animationsEnabled()
+            || d->internalSettings()->buttonStyle() != InternalSettings::macSierra
+            || !d->internalSettings()->glassButtonHighlights() ) return;
+
+        QAbstractAnimation::Direction dir = forward ? QAbstractAnimation::Forward : QAbstractAnimation::Backward;
+        if( animation->state() == QAbstractAnimation::Running && animation->direction() != dir )
+            animation->stop();
+        animation->setDirection( dir );
+        if( animation->state() != QAbstractAnimation::Running ) animation->start();
+
+    }
+
+    //__________________________________________________________________
+    qreal Button::glassLight() const
+    {
+
+        if( !isEnabled() ) return 0.0;
+        auto d = qobject_cast<Decoration*>(decoration());
+        const bool animated = d && d->internalSettings()->animationsEnabled();
+        const qreal hover = animated ? m_lightAnimation->currentValue().toReal() : (isHovered() ? 1.0 : 0.0);
+        const qreal press = animated ? m_pressAnimation->currentValue().toReal() : (isPressed() ? 1.0 : 0.0);
+
+        // Pressing fades the hover light out as the shade comes in, so the
+        // two cross through unlit instead of jumping from one to the other.
+        return hover * (1.0 - press) - press;
 
     }
 

@@ -99,6 +99,18 @@ namespace Breeze
         //* drive the hover animation from the selected hover source
         void setAnimationHovered(bool hovered);
 
+        //* drive the light of a hovered glass button, which is this button's own
+        void setLightHovered(bool hovered);
+
+        //* drive the shade of a pressed glass button
+        void setLightPressed(bool pressed);
+
+        //* run one of the light animations toward lit (forward) or back
+        void runLightAnimation(QVariantAnimation *animation, bool forward);
+
+        //* a glass button's light, from -1 fully pressed to 1 fully hovered
+        qreal glassLight() const;
+
         //* draw button icon
         void paintButton( QPainter * );
         void drawIconPlasma( QPainter *) const;
@@ -140,6 +152,12 @@ namespace Breeze
 
         //* active state change animation
         QVariantAnimation *m_animation;
+
+        //* hover light of a glass button, which unison hovering leaves alone
+        QVariantAnimation *m_lightAnimation;
+
+        //* press shade of a glass button
+        QVariantAnimation *m_pressAnimation;
 
         //* rendering offset inside an extended edge/corner hit target
         QPointF m_iconOffset;
